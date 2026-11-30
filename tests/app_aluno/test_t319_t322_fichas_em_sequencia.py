@@ -92,7 +92,7 @@ def test_ac168_gatilho_traz_o_formulario_do_item_novo(
     assert _ids(nova["perguntas"])[: len(perguntas)] == perguntas
     assert all(p["escopo_repeticao"] == escopo for p in nova["perguntas"])
     assert all(p["valor_atual"] is None for p in nova["perguntas"])
-    assert nova["pede_nome"] is (escopo == _DESPESA)
+    assert nova["pede_nome"] is (escopo in (_DESPESA, "DESPESA_NAO_MENSAL_ID"))
 
 
 def test_ac168_com_item_ja_criado_a_pergunta_nao_traz_ficha_nova(
