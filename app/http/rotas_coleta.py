@@ -1243,7 +1243,7 @@ def _ficha_nova(
         escopo = escopos[0]
         resultado[valor] = {
             "escopo": escopo.value,
-            "pede_nome": escopo is EscopoRepeticao.ITEM_DESPESA,
+            "pede_nome": escopo is EscopoRepeticao.ITEM_DESPESA or pede_nome(None, escopo),
             "perguntas": perguntas_do_formulario(
                 CASO_ID,
                 colecao,
