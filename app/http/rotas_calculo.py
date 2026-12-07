@@ -149,6 +149,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
+from functools import partial
 from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Request
@@ -170,6 +172,7 @@ from app.casos.progresso import (
 from app.concorrencia import tres_em_paralelo
 from app.http.isolamento import exigir_caso_da_sessao, obter_repositorio_casos
 from app.http.renderizacao import ErroPerguntaNaoExibivel, montar_contexto_pergunta
+from app.http.rotas_conta import obter_repositorio_contas
 from app.montagem.calculo_divida import CAMPO_DA_DIVIDA
 from app.montagem.conversao import ErroConversaoInvalida, converter_para_dinheiro
 from app.montagem.estado import (
@@ -183,6 +186,8 @@ from app.montagem.estado import (
 )
 from app.montagem.premissas import dividas_pendentes
 from app.motor.executor import ParametrosDoCalculo, executar_calculo_com_timeout_async
+from app.notificacao.email import EnviadorDeEmail, obter_enviador
+from app.notificacao.mensagens import caso_para_revisao
 from collection.carga import ColecaoDeRegistros, carregar_registros
 from collection.condicoes import Condicao, avaliar
 from collection.interpolacao import ErroInterpolacao
@@ -199,6 +204,7 @@ from engine.portas import FonteParametros, RepositorioSnapshots
 from engine.snapshot import SnapshotOrdem
 from engine.tipos import EVENTO_RECALCULO
 from persistencia.app_aluno.casos import Caso, RepositorioCasos
+from persistencia.app_aluno.contas import Conta, RepositorioContas, listar_revisores_ativos
 from persistencia.app_aluno.eventos import RepositorioEventosCaso, RepositorioEventosCasoSupabase
 from persistencia.app_aluno.itens import RepositorioItens, RepositorioItensSupabase
 from persistencia.app_aluno.respostas import RepositorioRespostas, RepositorioRespostasSupabase
@@ -555,6 +561,11 @@ async def disparar_calculo(
     parametros_externos: Annotated[
         ParametrosExternosDoBloco6, Depends(obter_parametros_externos_do_bloco6)
     ],
+    repositorio_contas: Annotated[RepositorioContas, Depends(obter_repositorio_contas)],
+    enviador: Annotated[EnviadorDeEmail, Depends(obter_enviador)],
+    revisores_ativos: Annotated[
+        Callable[[], tuple[Conta, ...]], Depends(obter_revisores_ativos)
+    ],
 ) -> JSONResponse:
     """Dispara o Bloco 6 — guarda de `OBR` pendente, transição pela máquina
     (com a trava de concorrência de `T-23` dentro dela), montagem do
@@ -585,8 +596,16 @@ async def disparar_calculo(
         return resultado
     estado_financeiro, insumos = resultado
 
+    avisar = partial(
+        _avisar_revisores,
+        CASO_ID,
+        insumos.repositorio_casos,
+        repositorio_contas,
+        revisores_ativos,
+        enviador,
+    )
     asyncio.create_task(
-        _executar_e_avancar(estado_financeiro, insumos, repositorio_eventos)
+        _executar_e_avancar(estado_financeiro, insumos, repositorio_eventos, avisar)
     )
 
     return JSONResponse({"CASO_ID": CASO_ID, "calculando": True})
@@ -780,10 +799,58 @@ def snapshot_corrente(
     return historico[-1] if historico else None
 
 
+def obter_revisores_ativos() -> Callable[[], tuple[Conta, ...]]:
+    """Ponto de injeção de quem recebe o aviso de caso para revisão —
+    sobrescrito nos testes via `app.dependency_overrides`."""
+    return listar_revisores_ativos
+
+
+def _avisar_revisores(
+    caso_id: str,
+    repositorio_casos: RepositorioCasos,
+    repositorio_contas: RepositorioContas,
+    revisores_ativos: Callable[[], tuple[Conta, ...]],
+    enviador: EnviadorDeEmail,
+) -> None:
+    """`aviso-de-caso-para-revisao` (`RF-720`–`RF-727`): um e-mail a cada
+    revisor ativo quando o caso chega a `AGUARDANDO_REVISAO`.
+
+    **Nada aqui desfaz o avanço do caso (`RF-723`).** `except Exception` no
+    nível de fora, e outro por destinatário (`RF-724`): o critério é ONDE o
+    erro acontece (fora do essencial), não QUAL — mesma decisão de
+    `_avisar_aluno` em `rotas_revisao.py`. O log leva o `CASO_ID` e a classe
+    do erro, nunca e-mail (`RF-727`). Sem fila nem reenvio (`RSK-720`)."""
+    try:
+        caso = repositorio_casos.buscar(caso_id)
+        aluno = repositorio_contas.buscar_por_id(caso.conta_id) if caso else None
+        if aluno is None:
+            _LOGGER.warning("aviso: aluno do caso %s não encontrado", caso_id)
+            return
+        destinatarios = revisores_ativos()
+        if not destinatarios:
+            _LOGGER.info("aviso: nenhum revisor ativo (caso %s)", caso_id)
+            return
+        mensagem = caso_para_revisao(aluno.email)
+        for revisor in destinatarios:
+            try:
+                enviador.enviar(revisor.email, mensagem.assunto, mensagem.corpo)
+            except Exception as erro:
+                _LOGGER.warning(
+                    "aviso: falha ao enviar (caso %s): %s",
+                    caso_id,
+                    type(erro).__name__,
+                )
+    except Exception as erro:
+        _LOGGER.warning(
+            "aviso: falha (caso %s): %s", caso_id, type(erro).__name__
+        )
+
+
 async def _executar_e_avancar(
     estado: EstadoFinanceiro,
     insumos: ParametrosDoCalculo,
     repositorio_eventos: RepositorioEventosCaso,
+    avisar: Callable[[], None] | None = None,
 ) -> None:
     """Roda em segundo plano (`asyncio.create_task`, chamado pela rota
     acima): executa o Bloco 6 (T-54/T-55) e, em caso de sucesso, transiciona
@@ -826,6 +893,11 @@ async def _executar_e_avancar(
         await run_in_threadpool(
             _gravar_snapshot_e_avancar, snapshot, insumos, repositorio_eventos
         )
+        if avisar is not None:
+            # Depois da transição, nunca antes: o aviso não pode atrasar nem
+            # desfazer o avanço do caso (`RF-723`). Bloqueante (banco e
+            # SMTP): fora do event loop, como a escrita acima (`T-187`).
+            await run_in_threadpool(avisar)
 
 
 def _gravar_snapshot_e_avancar(

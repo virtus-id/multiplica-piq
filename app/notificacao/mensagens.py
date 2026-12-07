@@ -43,13 +43,14 @@ _VARIAVEL_URL_BASE: Final[str] = "URL_BASE_APP"
 
 CAMINHO_TEXTOS: Final[Path] = Path(__file__).parent / "textos" / "emails.yaml"
 
-#: As três chaves de primeiro nível que `emails.yaml` precisa ter. Explícito
+#: As chaves de primeiro nível que `emails.yaml` precisa ter. Explícito
 #: para que a ausência de uma delas falhe na carga, nomeando a chave — e não
 #: mais tarde, no envio, como `KeyError` sem contexto.
 _MENSAGENS_ESPERADAS: Final[tuple[str, ...]] = (
     "primeiro_acesso",
     "recuperacao_de_senha",
     "plano_liberado",
+    "caso_para_revisao",
 )
 
 
@@ -167,3 +168,10 @@ def plano_liberado() -> Mensagem:
     seria expor o identificador num e-mail sem necessidade — e o Início já
     sabe para onde levar."""
     return _montar("plano_liberado", link=_url_base())
+
+
+def caso_para_revisao(email_do_aluno: str) -> Mensagem:
+    """Um caso chegou a `AGUARDANDO_REVISAO` — `aviso-de-caso-para-revisao`,
+    `RF-722`. Vai ao revisor: o e-mail do aluno e a URL base, nunca o
+    `CASO_ID` nem dado financeiro."""
+    return _montar("caso_para_revisao", email=email_do_aluno, link=_url_base())

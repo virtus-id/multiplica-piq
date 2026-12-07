@@ -581,3 +581,10 @@ def listar_revisores() -> tuple[Conta, ...]:
         raise
     except psycopg.Error as erro:
         raise ErroGravacaoConta(f"falha ao listar revisores: {erro}") from erro
+
+
+def listar_revisores_ativos() -> tuple[Conta, ...]:
+    """Quem recebe o aviso de caso para revisão — `RF-721`: revisor e NÃO
+    bloqueado. Fora de `listar_revisores`, que a administração usa para
+    auditar também os bloqueados."""
+    return tuple(c for c in listar_revisores() if c.bloqueado_em is None)

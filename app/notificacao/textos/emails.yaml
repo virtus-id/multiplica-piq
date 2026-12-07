@@ -95,3 +95,25 @@ plano_liberado:
     {link}
 
     Equipe PIQ
+
+# ---------------------------------------------------------------------------
+# Um caso chegou para revisão (aviso-de-caso-para-revisao, RF-722) — vai à
+# equipe, não ao aluno. Só o e-mail do aluno e a URL base: sem CASO_ID e sem
+# dado financeiro. O prazo de 2 dias úteis é o motivo de avisar na hora.
+# Redação em rascunho, pendente de aprovação do produto (OQ-720).
+# ---------------------------------------------------------------------------
+caso_para_revisao:
+  assunto: "Novo caso aguardando revisão"
+  corpo: |
+    Olá!
+
+    O aluno {email} terminou o questionário e o plano dele foi calculado.
+    O caso está aguardando a sua revisão.
+
+    Lembrete: o retorno ao aluno tem prazo de 2 dias úteis.
+
+    Entre para conferir:
+
+    {link}
+
+    Equipe PIQ
