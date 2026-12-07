@@ -25,6 +25,7 @@ from app.notificacao import mensagens
 from app.notificacao.mensagens import (
     ErroTextoDeEmailInvalido,
     ErroUrlBaseAusente,
+    caso_para_revisao,
     link_de_senha,
     plano_liberado,
     primeiro_acesso,
@@ -133,6 +134,17 @@ def test_plano_liberado_nao_expoe_caso_id_no_link(url_base: str) -> None:
     assert "CASO_" not in mensagem.corpo
 
 
+def test_caso_para_revisao_traz_o_email_do_aluno_e_a_url_sem_caso_id(url_base: str) -> None:
+    """`RF-722`: o revisor vê quem é o aluno e para onde entrar — nunca o
+    `CASO_ID` nem dado financeiro."""
+    mensagem = caso_para_revisao(_EMAIL)
+
+    assert _EMAIL in mensagem.corpo
+    assert _URL_TESTE in mensagem.corpo
+    assert "CASO_" not in mensagem.corpo
+    assert mensagem.assunto.strip()
+
+
 def test_recuperacao_orienta_quem_nao_pediu(url_base: str) -> None:
     """Um e-mail de recuperação que não diz o que fazer se não foi você
     quem pediu deixa quem o recebe sem saber se a conta foi invadida. É
@@ -150,6 +162,7 @@ def test_nenhuma_mensagem_deixa_placeholder_por_substituir(url_base: str) -> Non
         primeiro_acesso(_EMAIL),
         recuperacao_de_senha(_TOKEN),
         plano_liberado(),
+        caso_para_revisao(_EMAIL),
     ):
         assert "{email}" not in mensagem.corpo, mensagem.assunto
         assert "{" not in mensagem.corpo, mensagem.assunto

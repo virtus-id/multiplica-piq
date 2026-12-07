@@ -27,6 +27,7 @@ from persistencia.app_aluno.contas import (
     ErroSenhaExigida,
     RepositorioContasSupabase,
     listar_revisores,
+    listar_revisores_ativos,
     promover_a_revisor,
     revogar_revisor,
 )
@@ -397,6 +398,26 @@ def test_listar_revisores_mostra_o_promovido_e_nao_o_aluno_comum() -> None:
 
     assert email_revisor in emails
     assert email_aluno not in emails
+
+
+def test_listar_revisores_ativos_nao_traz_revisor_bloqueado_nem_aluno() -> None:
+    """`aviso-de-caso-para-revisao`, `RF-721`: quem recebe o aviso."""
+    repositorio = RepositorioContasSupabase()
+    ativo, bloqueado, aluno = _email_novo(), _email_novo(), _email_novo()
+    id_bloqueado = f"TESTE_T710_CONTA_{uuid.uuid4().hex}"
+    repositorio.criar(f"TESTE_T710_CONTA_{uuid.uuid4().hex}", ativo, "senhaQualquer")
+    repositorio.criar(id_bloqueado, bloqueado, "senhaQualquer")
+    repositorio.criar(f"TESTE_T710_CONTA_{uuid.uuid4().hex}", aluno, "senhaQualquer")
+    promover_a_revisor(ativo)
+    promover_a_revisor(bloqueado)
+    repositorio.bloquear(id_bloqueado)
+
+    emails = {conta.email for conta in listar_revisores_ativos()}
+
+    assert ativo in emails
+    assert bloqueado not in emails
+    assert aluno not in emails
+    assert bloqueado in {conta.email for conta in listar_revisores()}
 
 
 def test_listar_revisores_deixa_de_mostrar_quem_foi_revogado() -> None:
